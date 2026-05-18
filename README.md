@@ -1,6 +1,6 @@
 # MOOD
 
-`MOOD (Memetically Orchestrated Operational Dialect)` is a stack-based esoteric language where programs are built ONLY from two-character ASCII emoticon tokens and the facial expressions conveyed by the emoticons are intended to mimic the operation their tokens perform inside the program.
+`MOOD (Mimetically Orchestrated Operational Dialect)` is a stack-based esoteric language where programs are built ONLY from two-character ASCII emoticon tokens and the facial expressions conveyed by the emoticons are intended to mimic the operation their tokens perform inside the program.
 
 `MOOD` is designed to be an intuitive, playful language for learning and exploring programming and computational concepts such as `operators` & `precedence`, the difference between `strings` and `ints`, the concept of `variables` & `binding`, `parsing`, as well as more adept concepts such as `inline`, `tokenization`, `stacks`, etc.
 
