@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""MOOD v0.1 interpreter.
+"""MOOD v0.7.1 interpreter.
 
 Semantics implemented here:
 - Strict 2-character tokens.
 - Text mode by default.
 - `;)` enters execution mode.
 - `:x` ends the current block / returns to text mode.
-- `:O` marks the current block for printing.
+- `:0` marks the current block for printing.
 - Text mode constructs strings from repeated tokens.
 - Exec mode uses a stack and performs math operations.
 - Unknown tokens are fatal errors.
@@ -32,6 +32,7 @@ class BlockState:
     exec_parts: List[object] = field(default_factory=list)
     print_pending: bool = False
     inline_exec: bool = False
+    print_point: int | None = None
 
 
 class Interpreter:
@@ -148,6 +149,10 @@ class Interpreter:
             ":o": "<",
             ":/": "?",
             ":\\": ":",
+            ";>": ",",
+            ";<": ".",
+            ":O": "!",
+            ":S": "?",
         }
         if token not in mapping:
             raise MoodError(f"Unknown token in text mode: {token!r}")
@@ -175,6 +180,21 @@ class Interpreter:
         if token == ":#":
             state.exec_parts.append(":#")
             return index + 1
+        if token == ";>":
+            state.exec_parts.append(",")
+            return index + 1
+        if token == ";<":
+            state.exec_parts.append(".")
+            return index + 1
+        if token == ":O":
+            state.exec_parts.append("!")
+            return index + 1
+        if token == ":S":
+            state.exec_parts.append("?")
+            return index + 1
+        if token == ":B":
+            state.exec_parts.append("SEQ")
+            return index + 1
         if token == ":X":
             state.exec_parts.append("CLEAR_STACK")
             return index + 1
@@ -184,6 +204,9 @@ class Interpreter:
             return next_index
         if token == ":s":
             state.exec_parts.append("RAND")
+            return index + 1
+        if token == ":^":
+            state.exec_parts.append("CHR")
             return index + 1
         if token == ":T":
             state.exec_parts.append("LOOP")
@@ -277,6 +300,8 @@ class Interpreter:
             "RAND",
             "LOOP",
             "CLEAR_STACK",
+            "CHR",
+            "SEQ",
             ":#",
         }
 
@@ -310,6 +335,25 @@ class Interpreter:
         if not parts:
             return None
 
+        merged: List[object] = []
+        i = 0
+        while i < len(parts):
+            a = parts[i]
+            if i + 2 < len(parts) and parts[i + 1] == ".":
+                b = parts[i + 2]
+                left_ok = isinstance(a, (int, float)) or (isinstance(a, str) and str(a).isdigit())
+                right_ok = isinstance(b, (int, float)) or (isinstance(b, str) and str(b).isdigit())
+                if left_ok and right_ok:
+                    try:
+                        merged.append(float(f"{a}.{b}"))
+                        i += 3
+                        continue
+                    except Exception:
+                        pass
+            merged.append(a)
+            i += 1
+        parts = merged
+
         if parts[0] == "RAND":
             if len(parts) == 1:
                 return random.randint(0, 100)
@@ -331,8 +375,14 @@ class Interpreter:
             if value < 0:
                 raise MoodError("Square root of negative number")
             return math.isqrt(int(value))
+
+        if len(parts) == 2 and parts[0] == "CHR":
+            value = self._resolve_value(parts[1])
+            if not isinstance(value, (int, float)):
+                raise MoodError(f"Expected numeric value after CHR, got {value!r}")
+            return chr(int(value) % 256)
         
-        expr_operators = {"**", "*", "/", "+", "-", ">", "<", "==", "!=", "!==", "sqrt", "RAND", "=", "IF", "ELSE"}
+        expr_operators = {"**", "*", "/", "+", "-", ">", "<", "==", "!=", "!==", "sqrt", "CHR", "RAND", "=", "IF", "ELSE"}
         if len(parts) > 1 and not any(part in expr_operators for part in parts):
             return "".join(str(self._resolve_value(part)) for part in parts)
 
@@ -353,6 +403,9 @@ class Interpreter:
 
         for part in parts:
             if part == "sqrt":
+                operators.append(part)
+                continue
+            if part == "CHR":
                 operators.append(part)
                 continue
             if part == "RAND":
@@ -388,6 +441,15 @@ class Interpreter:
                 if value < 0:
                     raise MoodError("Square root of negative number")
                 value_stack.append(math.isqrt(int(value)))
+                continue
+
+            if part == "CHR":
+                if not value_stack:
+                    raise MoodError("Stack underflow")
+                value = value_stack.pop()
+                if not isinstance(value, (int, float)):
+                    raise MoodError(f"Expected numeric value, got {value!r}")
+                value_stack.append(chr(int(value) % 256))
                 continue
 
             if part == "RAND":
@@ -491,8 +553,20 @@ class Interpreter:
             elif if_index == 0:
                 pre_if_parts = []
 
-            if "ELSE" in parts[if_index + 1 :]:
-                else_index = parts.index("ELSE", if_index + 1)
+            else_index = None
+            depth = 0
+            for i in range(if_index + 1, len(parts)):
+                part = parts[i]
+                if part == "IF":
+                    depth += 1
+                    continue
+                if part == "ELSE":
+                    if depth == 0:
+                        else_index = i
+                        break
+                    depth -= 1
+
+            if else_index is not None:
                 after_if_parts = parts[if_index + 1 : else_index]
                 false_parts = parts[else_index + 1 :]
             else:
@@ -510,6 +584,14 @@ class Interpreter:
 
             selected = true_parts if cond else false_parts
             return self._evaluate_exec_parts(selected)
+
+        if "SEQ" in parts:
+            seq_index = parts.index("SEQ")
+            left = parts[:seq_index]
+            right = parts[seq_index + 1 :]
+            if left:
+                self._evaluate_exec_parts(left)
+            return self._evaluate_exec_parts(right)
 
         if "=" in parts:
             eq_index = parts.index("=")
@@ -562,7 +644,7 @@ class Interpreter:
             self.vars[name_token] = value
             if remaining:
                 return self._evaluate_exec_parts(remaining)
-            return value
+            return None
 
         sep_index = None
         for i, p in enumerate(parts):
@@ -583,13 +665,22 @@ class Interpreter:
     def _flush_block(self, state: BlockState) -> None:
         if state.mode == "text":
             if state.text_buffer:
-                self.stack.append("".join(state.text_buffer))
+                full = "".join(state.text_buffer)
+                self.stack.append(full)
+                if state.print_pending and state.print_point is not None:
+                    to_print = "".join(state.text_buffer[state.print_point:])
+                    print(to_print)
+                elif state.print_pending:
+                    print(full if full is not None else "")
                 state.text_buffer.clear()
-            if state.print_pending:
-                print(self.stack[-1] if self.stack else "")
+            else:
+                if state.print_pending:
+                    print("")
             state.print_pending = False
+            state.print_point = None
             return
 
+        parts_snapshot = list(state.exec_parts)
         result = self._evaluate_exec_parts(state.exec_parts)
         if result is not None:
             if state.inline_exec:
@@ -597,11 +688,43 @@ class Interpreter:
             else:
                 self.stack.append(result)
         if state.print_pending and not state.inline_exec:
-            print(result if result is not None else "")
+            printed = False
+            if state.print_point is not None and state.print_point < len(parts_snapshot):
+                try:
+                    suffix = parts_snapshot[state.print_point:]
+                    val = self._evaluate_exec_parts(suffix)
+                    if val is not None:
+                        print(val)
+                        printed = True
+                except Exception:
+                    printed = False
+
+            if not printed and state.print_point is None and result is not None:
+                print(result)
+                printed = True
+
+            if not printed:
+                try:
+                    eq_indices = [i for i, p in enumerate(parts_snapshot) if p == "="]
+                    if eq_indices:
+                        last_eq = eq_indices[-1]
+                        name = self._assignment_name(parts_snapshot, last_eq)
+                        if name in self.vars:
+                            print(self.vars[name])
+                            printed = True
+                except Exception:
+                    printed = False
+
+            if not printed:
+                if self.stack:
+                    print(self.stack[-1])
+                else:
+                    print("")
             state.print_pending = False
         state.exec_parts.clear()
         state.inline_exec = False
         state.mode = "text"
+        state.print_point = None
 
     def run(self, code: str) -> List[object]:
         tokens = self.tokenize(code)
@@ -611,8 +734,12 @@ class Interpreter:
         while index < len(tokens):
             token = tokens[index]
 
-            if token == ":O":
+            if token == ":0":
                 state.print_pending = True
+                if state.mode == "text":
+                    state.print_point = len(state.text_buffer)
+                else:
+                    state.print_point = len(state.exec_parts)
                 index += 1
                 continue
 
@@ -658,14 +785,14 @@ def main() -> None:
         return
 
     print("MOOD REPL. Paste a single-line program and press Enter. Ctrl-D to exit.")
-    print("Tip: Use :O to print, otherwise results stay on the stack.")
+    print("Tip: Use :0 to print, otherwise results stay on the stack.")
     for line in sys.stdin:
         source = line.strip()
         if not source:
             continue
         try:
             result = interpreter.run(source)
-            if result and ":O" not in source:
+            if result and ":0" not in source:
                 print(f"Stack: {result}")
         except Exception as exc:
             print(f"Error: {exc}")
